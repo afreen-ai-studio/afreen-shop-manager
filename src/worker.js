@@ -62,6 +62,24 @@ export default {
      const d=await body(request); if (!d.title?.trim() || !(Number(d.amount)>=0)) return json({error:"ఖర్చు వివరాలు సరిచూడండి"},400);
      const eid=id(); await env.DB.prepare("INSERT INTO expenses(id,title,amount,category,spent_on,notes) VALUES(?,?,?,?,?,?)").bind(eid,d.title.trim(),Number(d.amount),d.category||null,d.spent_on||new Date().toISOString().slice(0,10),d.notes||null).run(); return json({ok:true,id:eid},201);
     }
+    if (url.pathname === "/api/pos-data" && request.method === "GET") {
+     const [p,c]=await Promise.all([env.DB.prepare("SELECT id,name,sku,sale_price,stock_qty,unit FROM products ORDER BY name").all(),env.DB.prepare("SELECT id,name,phone FROM customers ORDER BY name").all()]);
+     return json({products:p.results,customers:c.results});
+    }
+    if (url.pathname === "/api/sales" && request.method === "POST") {
+     const d=await body(request); const items=Array.isArray(d.items)?d.items:[];
+     if(!items.length) return json({error:"బిల్లులో కనీసం ఒక వస్తువు ఉండాలి"},400);
+     const ids=[...new Set(items.map(x=>String(x.product_id||"")))];
+     const placeholders=ids.map(()=>"?").join(",");
+     const found=await env.DB.prepare("SELECT id,name,sale_price,stock_qty FROM products WHERE id IN ("+placeholders+")").bind(...ids).all();
+     const byId=new Map(found.results.map(p=>[p.id,p])); let subtotal=0; const normalized=[];
+     for(const item of items){const p=byId.get(String(item.product_id));const qty=Number(item.qty);if(!p||!(qty>0))return json({error:"వస్తువు లేదా Quantity సరిచూడండి"},400);if(qty>Number(p.stock_qty))return json({error:p.name+" కు సరిపడా స్టాక్ లేదు"},400);const price=Number(p.sale_price);subtotal+=price*qty;normalized.push({product:p,qty,price,line:price*qty});}
+     const discount=Math.max(0,Number(d.discount)||0);if(discount>subtotal)return json({error:"Discount మొత్తం Subtotal కంటే ఎక్కువ ఉండకూడదు"},400);
+     const total=subtotal-discount;const paid=Number(d.paid)||0;if(paid<0||paid>total)return json({error:"Paid మొత్తం సరిచూడండి"},400);
+     const saleId=id();const invoice="ASM-"+Date.now().toString();const statements=[env.DB.prepare("INSERT INTO sales(id,invoice_no,customer_id,subtotal,discount,total,paid,payment_method) VALUES(?,?,?,?,?,?,?,?)").bind(saleId,invoice,d.customer_id||null,subtotal,discount,total,paid,d.payment_method||"cash")];
+     for(const x of normalized){statements.push(env.DB.prepare("INSERT INTO sale_items(id,sale_id,product_id,product_name,qty,unit_price,line_total) VALUES(?,?,?,?,?,?,?)").bind(id(),saleId,x.product.id,x.product.name,x.qty,x.price,x.line));statements.push(env.DB.prepare("UPDATE products SET stock_qty=stock_qty-?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(x.qty,x.product.id));statements.push(env.DB.prepare("INSERT INTO stock_movements(id,product_id,change_qty,reason,reference_id) VALUES(?,?,?,?,?)").bind(id(),x.product.id,-x.qty,"sale",saleId));}
+     await env.DB.batch(statements);return json({ok:true,id:saleId,invoice_no:invoice,subtotal,discount,total,paid,balance:total-paid},201);
+    }
     if (url.pathname === "/api/export/products.csv" && request.method === "GET") {
      const {results}=await env.DB.prepare("SELECT name,sku,category,purchase_price,sale_price,stock_qty,unit FROM products ORDER BY name").all();
      const cols=["name","sku","category","purchase_price","sale_price","stock_qty","unit"];
