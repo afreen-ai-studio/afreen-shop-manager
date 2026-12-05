@@ -4,5 +4,5 @@
   "main": "src/worker.js",
   "compatibility_date": "2026-12-01",
   "assets": { "directory": "./public", "binding": "ASSETS", "not_found_handling": "single-page-application" },
-  "d1_databases": [{ "binding": "DB", "database_name": "shop-manager-db", "database_id": "REPLACE_WITH_YOUR_OWN_D1_DATABASE_ID" }]
+  "d1_databases": [{ "binding": "DB", "database_name": "shop-manager-db", "database_id": "be589779-3309-4fca-bd7d-c668e991447e" }]
 }
